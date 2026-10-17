@@ -18,8 +18,8 @@ compiler = "g++"
 # Front-end source files
 # --------------------------------------------------
 
-frontend_dir = os.path.join(project_root, "front-end")
-output_exe = os.path.join(project_root, "output.exe")
+frontend_dir = os.path.join(project_root, "game")
+output_exe = os.path.join(project_root, "game.exe")
 
 frontend_source_files = []
 

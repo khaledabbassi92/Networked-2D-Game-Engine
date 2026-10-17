@@ -6,13 +6,10 @@
 #include <cstddef>
 #include <unordered_map>
 #include <cstdint>
+#include <array>
 
 #define MAX_ASSETS 1000
 #define MAX_FLAGS_PER_ASSET 8
-
-// -----------------------------------------------------------------------------
-// CORE ENUMS & BASIC TYPES
-// -----------------------------------------------------------------------------
 
 enum class GameState {
     Login,
@@ -25,23 +22,42 @@ struct Vector2 {
     float y = 0.0f;
 };
 
-// Alias struct for inline nested coordinates compatibility
 using Vec2 = Vector2;
 
-// -----------------------------------------------------------------------------
-// DATA CONTAINERS
-// -----------------------------------------------------------------------------
+struct Animation {
+    int textureId = 0;
+    int startFrame = 0;
+    int endFrame = 0;
+    int sheetColumns = 1;
+    int sheetRows = 1;
+    float frameDuration = 0.1f;
+    bool looping = true;
+
+    void setAnimation(int start, int end, int cols, int rows, float duration, bool loop);
+};
+
+struct Animator {
+    Animation currentAnim;
+    float currentTime = 0.0f;
+    int currentFrame = 0;
+    bool isPlaying = true;
+
+    void update(float deltaTime);
+    void play(const Animation& anim);
+};
 
 struct MainPlayer {
     int id = 1;
-    char name[32] = "Player1";
+    char name[32] = "kloo";
     Vector2 position = { 0.0f, 0.0f };
     int level = 1;
     int health = 100;
     int maxHealth = 100;
-    unsigned int textureID = 0;
     float scale = 1.0f;
     bool isAlive = true;
+    
+    Animation curranim;
+    Animator animator;
 
     void update(float deltaTime);
 };
@@ -72,18 +88,6 @@ struct WorldStaticAssets {
     std::size_t count = 0;
 };
 
-// Legacy UI State Alias
-struct UIState {
-    char username[128] = "Player1";
-    char password[128] = "";
-    bool connectPressed = false;
-    bool showOptions = false;
-};
-
-// -----------------------------------------------------------------------------
-// SUBSYSTEM DECLARATIONS
-// -----------------------------------------------------------------------------
-
 struct Camera {
     Vector2 position = { 0.0f, 0.0f };
     float width = 1280.0f;
@@ -97,7 +101,7 @@ struct Camera {
 struct World {
     bool world_isSpawned = false;
 
-    void spawnWorld(GameState& outState);
+    void spawnWorld(GameState& outState, GameContext& context);
     void despawnWorld(GameState& outState);
 };
 
@@ -110,18 +114,30 @@ struct UIManager {
     void resetInputs();
 };
 
+struct AnimationConfig {
+    std::string filename;
+    unsigned int textureID = 0;
+    int startFrame = 0;
+    int endFrame = 0;
+    int sheetColumns = 1;
+    int sheetRows = 1;
+    float frameDuration = 0.1f;
+    bool looping = true;
+};
+
 struct AssetManager {
     std::unordered_map<std::string, unsigned int> textureCache;
-
+    std::unordered_map<std::string, AnimationConfig> animationCache;
     unsigned int loadTexture(const std::string& filePath);
     void loadWorldTextures(WorldStaticAssets& assets);
     bool loadWorldStaticAssets(const std::string& filePath, WorldStaticAssets& outAssets);
+    bool loadAnimations(const std::string& jsonFilePath);
     void unloadAll();
     void printWorldStaticAssets(const WorldStaticAssets& assets) const;
 };
 
 struct NetworkManager {
-    uintptr_t tcpSocket = ~0ULL; // INVALID_SOCKET equivalent
+    uintptr_t tcpSocket = ~0ULL;
     uintptr_t udpSocket = ~0ULL;
     bool winsockInitialized = false;
 
@@ -142,10 +158,6 @@ struct NetworkManager {
     void sendPlayerPosition(const MainPlayer& player, float deltaTime);
 };
 
-// -----------------------------------------------------------------------------
-// CENTRAL GAME CONTEXT DECLARATION
-// -----------------------------------------------------------------------------
-
 struct GameContext {
     GameState state = GameState::Login;
 
@@ -154,17 +166,13 @@ struct GameContext {
     Players players;
     Mobs mobs;
     WorldStaticAssets worldStaticAssets;
-    MainPlayer mainPlayer = { 1, "Player1", {0.0f, 0.0f}, 1, 100, 100, 0, 0, true };
+    MainPlayer mainPlayer = { 1, "Player1", {0.0f, 0.0f}, 1, 100, 100, 1.0f, true, {}, {} };
     UIManager ui;
     AssetManager assets;
     NetworkManager net;
 
     void update(float deltaTime);
 };
-
-// -----------------------------------------------------------------------------
-// RENDERER DECLARATION
-// -----------------------------------------------------------------------------
 
 struct Renderer {
     void* window = nullptr;
@@ -174,22 +182,19 @@ struct Renderer {
     bool app_running = true;
 
     bool init(int width, int height, const char* title);
-    bool isRunning(Camera& camera);
+    bool isRunning();
     void shutdown();
     float getDeltaTime() const { return delta_time; }
 
     void beginFrame(Camera& camera);
     void endFrame();
 
-    // 2D Drawing Operations
     void drawSprite(unsigned int textureID, float worldX, float worldY, float scale, const Camera& camera);
+    void drawAnimation(const Animation& anim, int currentFrame, float worldX, float worldY, float scale, const Camera& camera);
     void renderWorld(const WorldStaticAssets& assets, const Camera& camera);
     void renderPlayer(const MainPlayer& player, const Camera& camera);
-    
-    // Combined Scene Render (World + Player)
     void renderScene(const WorldStaticAssets& assets, const MainPlayer& player, const Camera& camera);
 
-    // UI Overlays
     void drawLoginWindow(UIManager& ui);
     void drawHUD(const MainPlayer& player, const Camera& camera, const WorldStaticAssets& assets);
 };

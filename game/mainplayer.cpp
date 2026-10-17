@@ -12,4 +12,7 @@ void MainPlayer::update(float deltaTime)
     if (keys[SDL_SCANCODE_S] || keys[SDL_SCANCODE_DOWN])  position.y += speed;
     if (keys[SDL_SCANCODE_A] || keys[SDL_SCANCODE_LEFT])  position.x -= speed;
     if (keys[SDL_SCANCODE_D] || keys[SDL_SCANCODE_RIGHT]) position.x += speed;
+
+    // Update the animator state each frame
+    animator.update(deltaTime);
 }

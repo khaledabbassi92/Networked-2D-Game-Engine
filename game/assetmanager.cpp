@@ -88,6 +88,30 @@ void AssetManager::loadWorldTextures(WorldStaticAssets& assets)
     }
 }
 
+bool AssetManager::loadAnimations(const std::string& jsonFilePath) {
+    std::ifstream file(jsonFilePath);
+    if (!file.is_open()) return false;
+
+    nlohmann::json jsonData;
+    file >> jsonData;
+
+    for (auto& [animName, animData] : jsonData.items()) {
+        AnimationConfig config;
+        config.filename     = animData.value("filename", "");
+        config.startFrame   = animData.value("startFrame", 0);
+        config.endFrame     = animData.value("endFrame", 0);
+        config.sheetColumns = animData.value("sheetColumns", 1);
+        config.sheetRows    = animData.value("sheetRows", 1);
+        config.frameDuration= animData.value("frameDuration", 0.1f);
+        config.looping      = animData.value("looping", true);
+
+        config.textureID = loadTexture(config.filename);
+        animationCache[animName] = config;
+    }
+
+    return true;
+}
+
 bool AssetManager::loadWorldStaticAssets(const std::string& filePath, WorldStaticAssets& outAssets)
 {
     std::ifstream file(filePath);

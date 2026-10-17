@@ -55,7 +55,7 @@ bool Renderer::init(int width, int height, const char* title)
     return true;
 }
 
-bool Renderer::isRunning(Camera& camera)
+bool Renderer::isRunning()
 {
     SDL_Event event;
     while (SDL_PollEvent(&event))
@@ -67,12 +67,6 @@ bool Renderer::isRunning(Camera& camera)
             event.window.windowID == SDL_GetWindowID((SDL_Window*)window)))
         {
             app_running = false;
-        }
-
-        if (event.type == SDL_EVENT_WINDOW_RESIZED)
-        {
-            camera.width = (float)event.window.data1;
-            camera.height = (float)event.window.data2;
         }
     }
 
@@ -101,6 +95,55 @@ void Renderer::beginFrame(Camera& camera)
     ImGui::NewFrame();
 }
 
+void Renderer::drawAnimation(const Animation& anim, int currentFrame, float worldX, float worldY, float scale, const Camera& camera) {
+    if (anim.textureId == 0) return;
+
+    float screenX = (worldX - camera.position.x) * camera.zoom + (camera.width * 0.5f);
+    float screenY = (worldY - camera.position.y) * camera.zoom + (camera.height * 0.5f);
+
+    float baseW = 120.0f * scale * camera.zoom;
+    float baseH = 160.0f * scale * camera.zoom;
+
+    float left   = screenX - (baseW * 0.5f);
+    float right  = screenX + (baseW * 0.5f);
+    float bottom = screenY;
+    float top    = screenY - baseH;
+
+    int cols = (anim.sheetColumns > 0) ? anim.sheetColumns : 1;
+    int rows = (anim.sheetRows > 0) ? anim.sheetRows : 1;
+
+    int column = currentFrame % cols;
+    int row = currentFrame / cols;
+
+    float uvWidth  = 1.0f / static_cast<float>(cols);
+    float uvHeight = 1.0f / static_cast<float>(rows);
+
+    float uMin = column * uvWidth;
+    float uMax = (column + 1) * uvWidth;
+    float vMin = row * uvHeight;
+    float vMax = (row + 1) * uvHeight;
+
+    glEnable(GL_TEXTURE_2D);
+    glBindTexture(GL_TEXTURE_2D, anim.textureId);
+    glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
+
+    glBegin(GL_QUADS);
+        glTexCoord2f(uMin, vMin); glVertex2f(left,  top);
+        glTexCoord2f(uMax, vMin); glVertex2f(right, top);
+        glTexCoord2f(uMax, vMax); glVertex2f(right, bottom);
+        glTexCoord2f(uMin, vMax); glVertex2f(left,  bottom);
+    glEnd();
+    glDisable(GL_TEXTURE_2D);
+}
+
+void Renderer::renderPlayer(const MainPlayer& player, const Camera& camera) {
+    if (player.animator.currentAnim.textureId != 0) {
+        drawAnimation(player.animator.currentAnim, player.animator.currentFrame, player.position.x, player.position.y, player.scale, camera);
+    } else {
+        drawSprite(player.curranim.textureId, player.position.x, player.position.y, player.scale, camera);
+    }
+}
+
 void Renderer::drawSprite(unsigned int textureID, float worldX, float worldY, float scale, const Camera& camera)
 {
     float screenX = (worldX - camera.position.x) * camera.zoom + (camera.width * 0.5f);
@@ -114,7 +157,6 @@ void Renderer::drawSprite(unsigned int textureID, float worldX, float worldY, fl
     float bottom = screenY;
     float top    = screenY - baseH;
 
-    // Screen frustum check
     if (right < 0 || left > camera.width || bottom < 0 || top > camera.height)
         return;
 
@@ -134,7 +176,6 @@ void Renderer::drawSprite(unsigned int textureID, float worldX, float worldY, fl
     }
     else
     {
-        // Placeholder tree rendering if no texture loaded
         glColor4f(0.3f, 0.18f, 0.08f, 1.0f);
         glBegin(GL_QUADS);
             glVertex2f(screenX - 8.0f * scale, bottom);
@@ -160,23 +201,6 @@ void Renderer::renderWorld(const WorldStaticAssets& assets, const Camera& camera
     }
 }
 
-void Renderer::renderPlayer(const MainPlayer& player, const Camera& camera)
-{
-    if (!player.isAlive) return;
-
-    drawSprite(player.textureID, player.position.x, player.position.y, player.scale, camera);
-
-    float screenX = (player.position.x - camera.position.x) * camera.zoom + (camera.width * 0.5f);
-    float screenY = (player.position.y - camera.position.y) * camera.zoom + (camera.height * 0.5f);
-
-    ImGui::GetForegroundDrawList()->AddCircleFilled(
-        ImVec2(screenX, screenY),
-        12.0f * camera.zoom,
-        IM_COL32(0, 255, 100, 255)
-    );
-}
-
-// Renders complete scene (World + Player)
 void Renderer::renderScene(const WorldStaticAssets& assets, const MainPlayer& player, const Camera& camera)
 {
     renderWorld(assets, camera);

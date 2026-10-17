@@ -1,0 +1,11 @@
+[
+  {
+    "filename": "kingwalk.png"
+    "startFrame": 0,
+    "endFrame": 5,
+    "sheetColumns": 6,
+    "sheetRows": 1,
+    "frameDuration": 1.0,
+    "looping": true
+  }
+]

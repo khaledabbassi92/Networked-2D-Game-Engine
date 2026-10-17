@@ -18,9 +18,12 @@ int main(int argc, char* argv[])
         game.assets.loadWorldTextures(game.worldStaticAssets);
     }
 
-    while (renderer.isRunning(game.camera))
+    while (renderer.isRunning())
     {
         float deltaTime = renderer.getDeltaTime();
+
+        // Pump events so keyboard state updates correctly
+        SDL_PumpEvents();
 
         // 1. STATE MACHINE & LOGIC UPDATE
         switch (game.state)
@@ -29,17 +32,16 @@ int main(int argc, char* argv[])
             {
                 if (game.ui.isConnectPressed())
                 {
-                    game.world.spawnWorld(game.state); // Changes state to Playing
+                    game.world.spawnWorld(game.state);
                 }
                 break;
             }
             case GameState::Playing:
             {
-                // Check if ESCAPE key is pressed to exit gameplay back to Login
                 const bool* keyState = SDL_GetKeyboardState(NULL);
-                if (keyState[SDL_SCANCODE_ESCAPE])
+                if (keyState && keyState[SDL_SCANCODE_ESCAPE])
                 {
-                    game.world.despawnWorld(game.state); // Despawns world & sets state to Login
+                    game.world.despawnWorld(game.state);
                 }
                 else
                 {
