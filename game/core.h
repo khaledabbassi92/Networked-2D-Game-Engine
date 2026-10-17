@@ -17,6 +17,11 @@ enum class GameState {
     Options
 };
 
+enum class PlayerAnimState {
+    Idle,
+    Walk
+};
+
 struct Vector2 {
     float x = 0.0f;
     float y = 0.0f;
@@ -41,10 +46,17 @@ struct Animator {
     float currentTime = 0.0f;
     int currentFrame = 0;
     bool isPlaying = true;
+    float playbackSpeed = 1.0f;
 
     void update(float deltaTime);
     void play(const Animation& anim);
+    void pause() { isPlaying = false; }
+    void resume() { isPlaying = true; }
+    void reset();
+    void setSpeed(float speed) { playbackSpeed = (speed > 0.0f) ? speed : 1.0f; }
 };
+
+struct AssetManager; // Forward declaration
 
 struct MainPlayer {
     int id = 1;
@@ -55,11 +67,16 @@ struct MainPlayer {
     int maxHealth = 100;
     float scale = 1.0f;
     bool isAlive = true;
-    
+    bool flipX = false;              // Horizontal sprite mirror (left vs right)
+    bool isMoving = false;           // Movement indicator
+    PlayerAnimState animState = PlayerAnimState::Idle;
+
     Animation curranim;
     Animator animator;
 
     void update(float deltaTime);
+    void update(float deltaTime, AssetManager& assets);
+    void setAnimState(PlayerAnimState newState, const AssetManager& assets);
 };
 
 struct Mob {
@@ -70,6 +87,8 @@ struct Mob {
     int health = 50;
     int maxHealth = 50;
     bool isAlive = true;
+    bool flipX = false;
+    Animator animator;
 };
 
 using Player  = MainPlayer;
@@ -101,7 +120,7 @@ struct Camera {
 struct World {
     bool world_isSpawned = false;
 
-    void spawnWorld(GameState& outState, GameContext& context);
+    void spawnWorld(GameState& outState);
     void despawnWorld(GameState& outState);
 };
 
@@ -123,15 +142,33 @@ struct AnimationConfig {
     int sheetRows = 1;
     float frameDuration = 0.1f;
     bool looping = true;
+
+    Animation toAnimation() const {
+        Animation anim;
+        anim.textureId = static_cast<int>(textureID);
+        anim.startFrame = startFrame;
+        anim.endFrame = endFrame;
+        anim.sheetColumns = sheetColumns;
+        anim.sheetRows = sheetRows;
+        anim.frameDuration = frameDuration;
+        anim.looping = looping;
+        return anim;
+    }
 };
 
 struct AssetManager {
     std::unordered_map<std::string, unsigned int> textureCache;
     std::unordered_map<std::string, AnimationConfig> animationCache;
+
     unsigned int loadTexture(const std::string& filePath);
     void loadWorldTextures(WorldStaticAssets& assets);
     bool loadWorldStaticAssets(const std::string& filePath, WorldStaticAssets& outAssets);
     bool loadAnimations(const std::string& jsonFilePath);
+
+    // Centralized accessors
+    Animation getAnimation(const std::string& name) const;
+    bool hasAnimation(const std::string& name) const;
+
     void unloadAll();
     void printWorldStaticAssets(const WorldStaticAssets& assets) const;
 };
@@ -143,7 +180,6 @@ struct NetworkManager {
 
     bool init();
     void shutdown();
-
     bool connectTCP(const char* ip = "127.0.0.1", unsigned short port = 4444);
     bool sendTCP(const char* data, int size);
     int receiveTCP(char* buffer, int size);
@@ -160,13 +196,12 @@ struct NetworkManager {
 
 struct GameContext {
     GameState state = GameState::Login;
-
     World world;
     Camera camera = { {0.0f, 0.0f}, 1280.0f, 720.0f, 1.0f };
     Players players;
     Mobs mobs;
     WorldStaticAssets worldStaticAssets;
-    MainPlayer mainPlayer = { 1, "Player1", {0.0f, 0.0f}, 1, 100, 100, 1.0f, true, {}, {} };
+    MainPlayer mainPlayer = { 1, "Player1", {0.0f, 0.0f}, 1, 100, 100, 1.0f, true, false, false, PlayerAnimState::Idle, {}, {} };
     UIManager ui;
     AssetManager assets;
     NetworkManager net;
@@ -184,13 +219,14 @@ struct Renderer {
     bool init(int width, int height, const char* title);
     bool isRunning();
     void shutdown();
+
     float getDeltaTime() const { return delta_time; }
 
     void beginFrame(Camera& camera);
     void endFrame();
 
     void drawSprite(unsigned int textureID, float worldX, float worldY, float scale, const Camera& camera);
-    void drawAnimation(const Animation& anim, int currentFrame, float worldX, float worldY, float scale, const Camera& camera);
+    void drawAnimation(const Animation& anim, int currentFrame, float worldX, float worldY, float scale, const Camera& camera, bool flipX = false);
     void renderWorld(const WorldStaticAssets& assets, const Camera& camera);
     void renderPlayer(const MainPlayer& player, const Camera& camera);
     void renderScene(const WorldStaticAssets& assets, const MainPlayer& player, const Camera& camera);

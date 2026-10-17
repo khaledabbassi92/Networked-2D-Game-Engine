@@ -25,11 +25,16 @@ unsigned int AssetManager::loadTexture(const std::string& filePath)
         return it->second;
     }
 
+    // Comprehensive search paths including player sprites & root assets
     std::vector<std::string> pathsToTry = {
         filePath,
+        "assets/players/" + filePath,
         "assets/world/" + filePath,
+        "assets/" + filePath,
         "../" + filePath,
+        "../assets/players/" + filePath,
         "../assets/world/" + filePath,
+        "../assets/" + filePath,
         "front-end/" + filePath,
         "../front-end/" + filePath
     };
@@ -88,30 +93,6 @@ void AssetManager::loadWorldTextures(WorldStaticAssets& assets)
     }
 }
 
-bool AssetManager::loadAnimations(const std::string& jsonFilePath) {
-    std::ifstream file(jsonFilePath);
-    if (!file.is_open()) return false;
-
-    nlohmann::json jsonData;
-    file >> jsonData;
-
-    for (auto& [animName, animData] : jsonData.items()) {
-        AnimationConfig config;
-        config.filename     = animData.value("filename", "");
-        config.startFrame   = animData.value("startFrame", 0);
-        config.endFrame     = animData.value("endFrame", 0);
-        config.sheetColumns = animData.value("sheetColumns", 1);
-        config.sheetRows    = animData.value("sheetRows", 1);
-        config.frameDuration= animData.value("frameDuration", 0.1f);
-        config.looping      = animData.value("looping", true);
-
-        config.textureID = loadTexture(config.filename);
-        animationCache[animName] = config;
-    }
-
-    return true;
-}
-
 bool AssetManager::loadWorldStaticAssets(const std::string& filePath, WorldStaticAssets& outAssets)
 {
     std::ifstream file(filePath);
@@ -121,12 +102,15 @@ bool AssetManager::loadWorldStaticAssets(const std::string& filePath, WorldStati
     {
         std::vector<std::string> searchPaths = {
             filePath,
-            "../" + filePath,
-            "front-end/" + filePath,
-            "../front-end/" + filePath,
             "assets/world/" + filePath,
-            "../assets/world/" + filePath
+            "assets/" + filePath,
+            "../" + filePath,
+            "../assets/world/" + filePath,
+            "../assets/" + filePath,
+            "front-end/" + filePath,
+            "../front-end/" + filePath
         };
+
         for (const auto& p : searchPaths)
         {
             file.open(p);
@@ -159,11 +143,13 @@ bool AssetManager::loadWorldStaticAssets(const std::string& filePath, WorldStati
     }
 
     outAssets.count = 0;
+
     if (!j.is_array()) return false;
 
     for (const auto& item : j)
     {
         if (outAssets.count >= MAX_ASSETS) break;
+
         std::size_t idx = outAssets.count;
 
         if (item.contains("position") && item["position"].is_object())
@@ -196,6 +182,102 @@ bool AssetManager::loadWorldStaticAssets(const std::string& filePath, WorldStati
     return true;
 }
 
+bool AssetManager::loadAnimations(const std::string& jsonFilePath) {
+    std::ifstream file(jsonFilePath);
+    std::string resolvedJson = jsonFilePath;
+
+    if (!file.is_open()) {
+        std::vector<std::string> searchPaths = {
+            jsonFilePath,
+            "assets/" + jsonFilePath,
+            "../" + jsonFilePath,
+            "../assets/" + jsonFilePath
+        };
+        for (const auto& sp : searchPaths) {
+            file.open(sp);
+            if (file.is_open()) {
+                resolvedJson = sp;
+                break;
+            }
+            file.clear();
+        }
+    }
+
+    if (!file.is_open()) {
+        std::cerr << "[AssetManager Error] Could not open animations file: " << jsonFilePath << std::endl;
+        return false;
+    }
+
+    nlohmann::json jsonData;
+    try {
+        file >> jsonData;
+    } catch (const nlohmann::json::parse_error& e) {
+        std::cerr << "[AssetManager Error] JSON Parse Error in " << resolvedJson << ": " << e.what() << "\n";
+        return false;
+    }
+
+    auto parseAnimEntry = [&](const std::string& animKey, const nlohmann::json& animData) {
+        AnimationConfig config;
+        config.filename      = animData.value("filename", "");
+        config.startFrame    = animData.value("startFrame", 0);
+        config.endFrame      = animData.value("endFrame", 0);
+        config.sheetColumns  = animData.value("sheetColumns", 1);
+        config.sheetRows     = animData.value("sheetRows", 1);
+        config.frameDuration = animData.value("frameDuration", 0.1f);
+        config.looping       = animData.value("looping", true);
+
+        config.textureID = loadTexture(config.filename);
+        animationCache[animKey] = config;
+        std::cout << "[AssetManager] Registered Animation: '" << animKey << "' [" << config.filename << "] frames " << config.startFrame << "-" << config.endFrame << "\n";
+    };
+
+    if (jsonData.is_object()) {
+        // Preferred dictionary schema: { "walk": { ... }, "idle": { ... } }
+        for (auto& [animName, animData] : jsonData.items()) {
+            parseAnimEntry(animName, animData);
+        }
+    } else if (jsonData.is_array()) {
+        // Fallback array schema: [ { "name": "walk", "filename": ... } ]
+        int index = 0;
+        for (const auto& item : jsonData) {
+            std::string name = item.value("name", "");
+            if (name.empty()) {
+                name = item.value("filename", "anim_" + std::to_string(index));
+            }
+            parseAnimEntry(name, item);
+            if (index == 0) {
+                animationCache["default"] = animationCache[name];
+                if (!animationCache.count("walk")) {
+                    animationCache["walk"] = animationCache[name];
+                }
+            }
+            index++;
+        }
+    }
+
+    std::cout << "[AssetManager] Successfully loaded " << animationCache.size() << " animations.\n";
+    return true;
+}
+
+Animation AssetManager::getAnimation(const std::string& name) const {
+    auto it = animationCache.find(name);
+    if (it != animationCache.end()) {
+        return it->second.toAnimation();
+    }
+    // Fallback: check "walk" or first available animation
+    if (!animationCache.empty()) {
+        auto fallback = animationCache.find("walk");
+        if (fallback != animationCache.end()) return fallback->second.toAnimation();
+        return animationCache.begin()->second.toAnimation();
+    }
+    Animation emptyAnim;
+    return emptyAnim;
+}
+
+bool AssetManager::hasAnimation(const std::string& name) const {
+    return animationCache.find(name) != animationCache.end();
+}
+
 void AssetManager::unloadAll()
 {
     for (auto& pair : textureCache)
@@ -204,6 +286,7 @@ void AssetManager::unloadAll()
         glDeleteTextures(1, &id);
     }
     textureCache.clear();
+    animationCache.clear();
     std::cout << "[AssetManager] All GPU textures released.\n";
 }
 

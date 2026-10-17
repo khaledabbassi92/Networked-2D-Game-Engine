@@ -1,11 +1,20 @@
-[
-  {
-    "filename": "kingwalk.png"
+{
+  "walk": {
+    "filename": "kingwalk.png",
     "startFrame": 0,
     "endFrame": 5,
     "sheetColumns": 6,
     "sheetRows": 1,
-    "frameDuration": 1.0,
+    "frameDuration": 0.12,
+    "looping": true
+  },
+  "idle": {
+    "filename": "kingwalk.png",
+    "startFrame": 0,
+    "endFrame": 0,
+    "sheetColumns": 6,
+    "sheetRows": 1,
+    "frameDuration": 0.5,
     "looping": true
   }
-]
+}

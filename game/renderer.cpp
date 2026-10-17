@@ -61,9 +61,8 @@ bool Renderer::isRunning()
     while (SDL_PollEvent(&event))
     {
         ImGui_ImplSDL3_ProcessEvent(&event);
-
         if (event.type == SDL_EVENT_QUIT ||
-           (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && 
+           (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED &&
             event.window.windowID == SDL_GetWindowID((SDL_Window*)window)))
         {
             app_running = false;
@@ -87,6 +86,7 @@ void Renderer::beginFrame(Camera& camera)
     glMatrixMode(GL_PROJECTION);
     glLoadIdentity();
     glOrtho(0.0, camera.width, camera.height, 0.0, -1.0, 1.0);
+
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
 
@@ -95,19 +95,26 @@ void Renderer::beginFrame(Camera& camera)
     ImGui::NewFrame();
 }
 
-void Renderer::drawAnimation(const Animation& anim, int currentFrame, float worldX, float worldY, float scale, const Camera& camera) {
+void Renderer::drawAnimation(const Animation& anim, int currentFrame, float worldX, float worldY, float scale, const Camera& camera, bool flipX)
+{
     if (anim.textureId == 0) return;
 
     float screenX = (worldX - camera.position.x) * camera.zoom + (camera.width * 0.5f);
     float screenY = (worldY - camera.position.y) * camera.zoom + (camera.height * 0.5f);
 
-    float baseW = 120.0f * scale * camera.zoom;
-    float baseH = 160.0f * scale * camera.zoom;
+    // Frame aspect calculation:
+    // With 6 columns, height = 113, aspect is ~0.71 : 1
+    float baseH = 140.0f * scale * camera.zoom;
+    float baseW = baseH * (80.0f / 113.0f); // Preserves natural kingwalk proportions
 
     float left   = screenX - (baseW * 0.5f);
     float right  = screenX + (baseW * 0.5f);
     float bottom = screenY;
     float top    = screenY - baseH;
+
+    // Viewport frustum culling
+    if (right < 0 || left > camera.width || bottom < 0 || top > camera.height)
+        return;
 
     int cols = (anim.sheetColumns > 0) ? anim.sheetColumns : 1;
     int rows = (anim.sheetRows > 0) ? anim.sheetRows : 1;
@@ -123,6 +130,14 @@ void Renderer::drawAnimation(const Animation& anim, int currentFrame, float worl
     float vMin = row * uvHeight;
     float vMax = (row + 1) * uvHeight;
 
+    // Flip UV coordinates horizontally when facing left
+    if (flipX)
+    {
+        float temp = uMin;
+        uMin = uMax;
+        uMax = temp;
+    }
+
     glEnable(GL_TEXTURE_2D);
     glBindTexture(GL_TEXTURE_2D, anim.textureId);
     glColor4f(1.0f, 1.0f, 1.0f, 1.0f);
@@ -133,13 +148,18 @@ void Renderer::drawAnimation(const Animation& anim, int currentFrame, float worl
         glTexCoord2f(uMax, vMax); glVertex2f(right, bottom);
         glTexCoord2f(uMin, vMax); glVertex2f(left,  bottom);
     glEnd();
+
     glDisable(GL_TEXTURE_2D);
 }
 
-void Renderer::renderPlayer(const MainPlayer& player, const Camera& camera) {
-    if (player.animator.currentAnim.textureId != 0) {
-        drawAnimation(player.animator.currentAnim, player.animator.currentFrame, player.position.x, player.position.y, player.scale, camera);
-    } else {
+void Renderer::renderPlayer(const MainPlayer& player, const Camera& camera)
+{
+    if (player.animator.currentAnim.textureId != 0)
+    {
+        drawAnimation(player.animator.currentAnim, player.animator.currentFrame, player.position.x, player.position.y, player.scale, camera, player.flipX);
+    }
+    else
+    {
         drawSprite(player.curranim.textureId, player.position.x, player.position.y, player.scale, camera);
     }
 }
@@ -172,6 +192,7 @@ void Renderer::drawSprite(unsigned int textureID, float worldX, float worldY, fl
             glTexCoord2f(1.0f, 1.0f); glVertex2f(right, bottom);
             glTexCoord2f(0.0f, 1.0f); glVertex2f(left,  bottom);
         glEnd();
+
         glDisable(GL_TEXTURE_2D);
     }
     else
@@ -230,11 +251,11 @@ void Renderer::drawHUD(const MainPlayer& player, const Camera& camera, const Wor
     ImGui::SetNextWindowPos(ImVec2(10, 10), ImGuiCond_Always);
     ImGui::SetNextWindowBgAlpha(0.5f);
 
-    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | 
-                             ImGuiWindowFlags_AlwaysAutoResize | 
-                             ImGuiWindowFlags_NoSavedSettings | 
-                             ImGuiWindowFlags_NoFocusOnAppearing | 
-                             ImGuiWindowFlags_NoNav | 
+    ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration |
+                             ImGuiWindowFlags_AlwaysAutoResize |
+                             ImGuiWindowFlags_NoSavedSettings |
+                             ImGuiWindowFlags_NoFocusOnAppearing |
+                             ImGuiWindowFlags_NoNav |
                              ImGuiWindowFlags_NoMove;
 
     if (ImGui::Begin("Player Position HUD", nullptr, flags))

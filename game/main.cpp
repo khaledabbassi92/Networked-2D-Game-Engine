@@ -13,9 +13,23 @@ int main(int argc, char* argv[])
         return -1;
     }
 
+    // 1. Load static world assets & textures
     if (game.assets.loadWorldStaticAssets("worldstaticassets.json", game.worldStaticAssets))
     {
         game.assets.loadWorldTextures(game.worldStaticAssets);
+    }
+
+    // 2. Load animations configuration
+    if (game.assets.loadAnimations("animations.json"))
+    {
+        // Bind player walk animation
+        game.mainPlayer.animator.play(game.assets.getAnimation("walk"));
+        game.mainPlayer.animator.pause(); // Start idle until player moves
+        std::cout << "[Engine] Initialized player animator with 'walk' clip.\n";
+    }
+    else
+    {
+        std::cerr << "[Engine Warning] Could not load animations.json; check path and syntax.\n";
     }
 
     while (renderer.isRunning())
