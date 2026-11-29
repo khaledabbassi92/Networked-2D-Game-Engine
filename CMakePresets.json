@@ -1,0 +1,32 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "default",
+      "displayName": "Default development build",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "ENGINE_BUILD_SPATIAL_DEMO": "ON",
+        "ENGINE_BUILD_GAME": "OFF"
+      }
+    },
+    {
+      "name": "windows-game",
+      "displayName": "Windows game client (MSYS2 MinGW64)",
+      "inherits": "default",
+      "binaryDir": "${sourceDir}/build/windows-game",
+      "cacheVariables": {
+        "ENGINE_BUILD_GAME": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    {"name": "default", "configurePreset": "default"},
+    {"name": "windows-game", "configurePreset": "windows-game"}
+  ],
+  "testPresets": [
+    {"name": "default", "configurePreset": "default", "output": {"outputOnFailure": true}}
+  ]
+}

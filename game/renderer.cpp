@@ -19,6 +19,7 @@ bool Renderer::init(int width, int height, const char* title)
         std::cerr << "[SDL Error] Failed to initialize video: " << SDL_GetError() << std::endl;
         return false;
     }
+    sdlInitialized = true;
 
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 24);
@@ -30,26 +31,46 @@ bool Renderer::init(int width, int height, const char* title)
     if (!wnd)
     {
         std::cerr << "[SDL Error] Failed to create window: " << SDL_GetError() << std::endl;
+        shutdown();
         return false;
     }
+    window = static_cast<void*>(wnd);
 
     SDL_GLContext ctx = SDL_GL_CreateContext(wnd);
     if (!ctx)
     {
         std::cerr << "[SDL Error] Failed to create OpenGL context: " << SDL_GetError() << std::endl;
+        shutdown();
         return false;
     }
+    gl_context = static_cast<void*>(ctx);
 
-    SDL_GL_MakeCurrent(wnd, ctx);
+    if (!SDL_GL_MakeCurrent(wnd, ctx))
+    {
+        std::cerr << "[SDL Error] Failed to activate OpenGL context: " << SDL_GetError() << std::endl;
+        shutdown();
+        return false;
+    }
     SDL_GL_SetSwapInterval(1); // VSync
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
-    ImGui_ImplSDL3_InitForOpenGL(wnd, ctx);
-    ImGui_ImplOpenGL3_Init("#version 120");
+    imguiContextCreated = true;
+    if (!ImGui_ImplSDL3_InitForOpenGL(wnd, ctx))
+    {
+        std::cerr << "[ImGui Error] SDL3 backend initialization failed.\n";
+        shutdown();
+        return false;
+    }
+    imguiSdlInitialized = true;
+    if (!ImGui_ImplOpenGL3_Init("#version 120"))
+    {
+        std::cerr << "[ImGui Error] OpenGL backend initialization failed.\n";
+        shutdown();
+        return false;
+    }
+    imguiGlInitialized = true;
 
-    window = (void*)wnd;
-    gl_context = (void*)ctx;
     last_counter = SDL_GetPerformanceCounter();
 
     return true;
@@ -286,11 +307,35 @@ void Renderer::endFrame()
 
 void Renderer::shutdown()
 {
-    ImGui_ImplOpenGL3_Shutdown();
-    ImGui_ImplSDL3_Shutdown();
-    ImGui::DestroyContext();
+    if (imguiGlInitialized)
+    {
+        ImGui_ImplOpenGL3_Shutdown();
+        imguiGlInitialized = false;
+    }
+    if (imguiSdlInitialized)
+    {
+        ImGui_ImplSDL3_Shutdown();
+        imguiSdlInitialized = false;
+    }
+    if (imguiContextCreated)
+    {
+        ImGui::DestroyContext();
+        imguiContextCreated = false;
+    }
 
-    if (gl_context) SDL_GL_DestroyContext((SDL_GLContext)gl_context);
-    if (window) SDL_DestroyWindow((SDL_Window*)window);
-    SDL_Quit();
+    if (gl_context)
+    {
+        SDL_GL_DestroyContext(static_cast<SDL_GLContext>(gl_context));
+        gl_context = nullptr;
+    }
+    if (window)
+    {
+        SDL_DestroyWindow(static_cast<SDL_Window*>(window));
+        window = nullptr;
+    }
+    if (sdlInitialized)
+    {
+        SDL_Quit();
+        sdlInitialized = false;
+    }
 }

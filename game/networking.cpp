@@ -3,6 +3,7 @@
 #include <ws2tcpip.h>
 #include <iostream>
 #include <cstring>
+#include <cmath>
 #include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
@@ -60,19 +61,25 @@ bool NetworkManager::connectTCP(const char* ip, unsigned short port)
         return false;
     }
 
-    u_long mode = 1;
-    ioctlsocket(static_cast<SOCKET>(tcpSocket), FIONBIO, &mode);
-
     std::cout << "[TCP] Connected to " << ip << ":" << port << "\n";
     return true;
 }
 
 bool NetworkManager::sendTCP(const char* data, int size)
 {
-    if (tcpSocket == ~0ULL) return false;
+    if (tcpSocket == ~0ULL || data == nullptr || size < 0) return false;
 
-    int sent = send(static_cast<SOCKET>(tcpSocket), data, size, 0);
-    return (sent == size);
+    // TCP is a byte stream: send() may write fewer bytes than requested.
+    // The TCP socket remains blocking so this loop can reliably finish a frame.
+    int totalSent = 0;
+    while (totalSent < size)
+    {
+        int sent = send(static_cast<SOCKET>(tcpSocket),
+                        data + totalSent, size - totalSent, 0);
+        if (sent <= 0) return false;
+        totalSent += sent;
+    }
+    return true;
 }
 
 int NetworkManager::receiveTCP(char* buffer, int size)
@@ -172,13 +179,14 @@ bool NetworkManager::sendLoginRequest(const UIManager& ui)
 
 void NetworkManager::sendPlayerPosition(const MainPlayer& player, float deltaTime)
 {
-    static float accumulator = 0.0f;
-    accumulator += deltaTime;
+    if (deltaTime <= 0.0f) return;
+    udpSendAccumulator += deltaTime;
 
-    if (accumulator < 1.0f / 60.0f)
+    if (udpSendAccumulator < 1.0f / 60.0f)
         return;
 
-    accumulator -= 1.0f / 60.0f;
+    // Send at most one snapshot per update; discard excess backlog after a stall.
+    udpSendAccumulator = std::fmod(udpSendAccumulator, 1.0f / 60.0f);
 
     std::vector<char> packet;
     auto write = [&](const void* data, size_t size) {
