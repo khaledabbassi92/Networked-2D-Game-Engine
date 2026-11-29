@@ -1,153 +1,84 @@
 # Networked 2D Game Engine
 
-A C++17 2D game prototype built with SDL3, OpenGL and Dear ImGui, with a Python TCP/UDP development server.
+A C++17 2D game prototype built with SDL3, OpenGL and Dear ImGui, with a small Python TCP/UDP development server.
 
-The project currently demonstrates a desktop game client, sprite animation, static world assets, camera tracking, player movement, a basic login flow, network transport experiments and a spatial-partitioning prototype.
-
-> **Project status:** prototype / active development. The current networking server is suitable for local development and protocol testing, not public production deployment.
-
-## Features
-
-- SDL3 window and event loop
-- OpenGL sprite and sprite-sheet rendering
-- Camera follow and keyboard movement
-- JSON-driven world assets and animation clips
-- Dear ImGui login and debug HUD
-- TCP login framing and UDP player-position packets
-- Python development server with multiple TCP clients
-- Spatial hashing prototype for world assets
-
-## Repository layout
+## Project layout
 
 ```text
-game/                    C++ game client and engine systems
-server/                  Python TCP/UDP development server
-engine/include/           Reusable engine headers
-tools/                    Standalone development tools
-tests/python/             Server protocol and integration tests
-assets/                   Player and world textures
-libraries/SDL3/           SDL3 headers and MinGW runtime/import library
-libraries/json/           nlohmann/json single header
-docs/                      Architecture and protocol notes
-.github/workflows/         Continuous integration
+engine/                 Engine headers and implementation
+  include/engine/       Public engine interfaces
+  src/                  Core, world, rendering, assets and networking
+game/src/               Game application entry point
+server/                 Python TCP/UDP development server
+assets/                 Player and world textures
+config/                 Animation and world JSON configuration
+libraries/              Bundled SDL3 runtime/import library and JSON header
+examples/               Small standalone engine examples
+tests/                  C++ and Python automated tests
+docs/                   Architecture and protocol notes
+scripts/                Developer build helpers
+.github/workflows/      Continuous integration
 ```
 
 ## Requirements
 
-### Python server and tests
-
-- Python 3.10 or newer
-- No third-party Python packages required
-
-### Spatial partitioning tool
-
-- CMake 3.20+
+- CMake 3.21 or newer
 - C++17 compiler
-- Ninja or another supported CMake generator
+- Python 3.10 or newer (server and tests)
+- Windows + MinGW-w64 for the current desktop client
+- Internet access on the first Windows CMake configure, to fetch Dear ImGui
 
-### Windows game client
+The SDL3 MinGW import library and runtime DLL are included under `libraries/SDL3`. Dear ImGui is fetched and pinned by CMake. The spatial-grid component and its tests build on Linux, macOS and Windows; the current desktop client still uses WinSock and is therefore Windows-only.
 
-- Windows 10/11
-- MSYS2 MinGW64 toolchain
-- CMake 3.20+
-- Git (CMake downloads Dear ImGui during configuration)
-- OpenGL-capable graphics driver
+## Build and test
 
-The checked-in SDL3 import library is for MinGW. The game client currently uses Winsock and is therefore Windows-specific. The spatial tool and Python server can run cross-platform.
-
-## Build
-
-### Build the spatial tool (cross-platform)
+### Portable tests (Linux/macOS/Windows)
 
 ```bash
-cmake -S . -B build -DENGINE_BUILD_SPATIAL_DEMO=ON
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
 cmake --build build --parallel
 ctest --test-dir build --output-on-failure
-```
-
-### Build the Windows game client
-
-Open the **MSYS2 MinGW64** terminal from the project root:
-
-```bash
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DENGINE_BUILD_GAME=ON
-cmake --build build --parallel
-```
-
-The build downloads Dear ImGui v1.91.9b and compiles its SDL3/OpenGL backends. The post-build step copies SDL3.dll and runtime assets next to the executable.
-
-The game build is intentionally opt-in: a machine without the matching Windows toolchain should still be able to build and test the platform-independent components.
-
-## Run the development server
-
-From the repository root:
-
-```bash
-python -m server.server
-```
-
-Optional bind and port configuration:
-
-```bash
-python -m server.server --host 127.0.0.1 --tcp-port 4444 --udp-port 4445 --verbose
-```
-
-Press `Ctrl+C` for graceful shutdown.
-
-The default bind address is loopback (`127.0.0.1`). Use `0.0.0.0` only on a trusted development network and configure the host firewall appropriately.
-
-## Run tests
-
-```bash
 python -m unittest discover -s tests/python -v
 ```
 
-The tests cover packet framing, fragmented TCP reads, legacy C++ login payload parsing, JSON login payload parsing, malformed UDP position packets, non-finite coordinates and multiple simultaneous TCP clients.
+### Windows desktop client (MinGW-w64)
 
-C++ smoke test:
+Open an MSYS2 MINGW64 terminal with the MinGW-w64 toolchain, CMake and Ninja installed:
 
 ```bash
-cmake -S . -B build
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build --parallel
-ctest --test-dir build --output-on-failure
 ```
 
-## Network protocol
+Run `build/networked_2d_game.exe` from the build directory so the copied `config/` and `assets/` directories are found. The build does not launch the game automatically.
 
-See [docs/NETWORK_PROTOCOL.md](docs/NETWORK_PROTOCOL.md).
+A helper is also available:
 
-- TCP: little-endian 32-bit payload length followed by a login payload.
-- Legacy C++ login payload: `uint32 username_length`, UTF-8 username, `uint32 password_length`, UTF-8 password.
-- JSON login payload is also accepted by the server.
-- UDP: exactly 12 bytes: little-endian `uint32 player_id`, `float32 x`, `float32 y`.
+```bash
+python scripts/build.py --config Release
+python scripts/build.py --config Release --run
+```
 
-The server validates packet sizes and finite coordinates. TCP framing handles fragmented reads. The current C++ client networking implementation is still a prototype: it does not yet implement a full authentication response/state machine, reconnect strategy, encryption, or production-grade timeout policy.
+## Start the development server
 
-## Security notes
+```bash
+python -m server.server --host 127.0.0.1
+```
 
-- The server's default authentication callback is a development placeholder that accepts non-empty credentials.
-- Passwords are not logged, but the transport is not encrypted.
-- Do not expose this server to the public internet.
-- Do not reuse real passwords in local testing.
-- A production server needs TLS, real identity verification, rate limiting, session management, input validation, abuse controls and authoritative server-side simulation.
+Default endpoints:
 
-## Known limitations
+- TCP `127.0.0.1:4444` — length-prefixed login payloads
+- UDP `127.0.0.1:4445` — fixed-size player position updates
 
-- Game client networking currently targets Windows/Winsock.
-- Client/server authentication is not a complete production login system.
-- UDP movement packets are not yet authenticated, sequenced, rate-limited or reconciled.
-- Physics/collision, audio, entity replication and dedicated server simulation are not implemented as complete engine subsystems.
-- The rendering path uses legacy OpenGL immediate-mode drawing; a modern renderer would use batched geometry and shaders.
-- Automated game-window/rendering tests require a graphics-capable runtime and are not claimed by the current CI suite.
+Use `--host 0.0.0.0` only when you intentionally want other machines on your network to reach the server. This server is a development transport example, not a production authentication service: it does not authenticate accounts, persist users, encrypt traffic or implement authoritative game state.
 
-## Development workflow
+## Controls
 
-1. Create a feature branch.
-2. Make one focused change at a time.
-3. Run Python tests and CMake/CTest before pushing.
-4. Keep generated build output out of Git.
-5. Update protocol or architecture docs when behavior changes.
+- `W`, `A`, `S`, `D` or arrow keys: move
+- `Escape`: return to the login state
 
-## License
+## Current scope and limitations
 
-No project-level license was included in the supplied source archive. Add a license before accepting external contributions or distributing the project.
+This repository is an evolving prototype, not a production-ready MMO engine. The Windows desktop client and its complete SDL3/ImGui/OpenGL dependency chain must be built and exercised on a Windows MinGW environment. The automated portable test suite currently covers the spatial grid and the Python wire-protocol parser; it does not claim to validate rendering, gameplay, live multiplayer synchronization or security.
+
+See [docs/architecture.md](docs/architecture.md) and [docs/network-protocol.md](docs/network-protocol.md) before extending subsystems.

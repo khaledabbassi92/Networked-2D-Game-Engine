@@ -1,10 +1,28 @@
-# Build output
+# CMake/build output
 /build/
-/cmake-build-*/
 /out/
-/dist/
+/cmake-build-*/
+CMakeFiles/
+CMakeCache.txt
+cmake_install.cmake
+CTestTestfile.cmake
 
-# Compiled binaries and objects
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+
+# IDE/editor
+.vscode/
+.idea/
+*.suo
+*.user
+*.swp
+imgui.ini
+
+# Generated binaries and debug symbols
 *.exe
 *.dll
 *.so
@@ -14,19 +32,3 @@
 *.a
 *.lib
 *.pdb
-
-# Python
-__pycache__/
-*.py[cod]
-.pytest_cache/
-.venv/
-venv/
-
-# IDE / editor
-.vscode/
-.idea/
-*.user
-*.suo
-
-# Runtime/editor state
-imgui.ini

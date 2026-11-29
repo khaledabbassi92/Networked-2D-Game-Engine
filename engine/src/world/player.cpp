@@ -1,4 +1,4 @@
-#include "core.h"
+#include <engine/core.hpp>
 #include <SDL3/SDL.h>
 
 void MainPlayer::update(float deltaTime)

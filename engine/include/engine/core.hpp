@@ -177,7 +177,7 @@ struct NetworkManager {
     uintptr_t tcpSocket = ~0ULL;
     uintptr_t udpSocket = ~0ULL;
     bool winsockInitialized = false;
-    float udpSendAccumulator = 0.0f;
+    float positionSendAccumulator = 0.0f;
 
     bool init();
     void shutdown();
@@ -218,8 +218,8 @@ struct Renderer {
     bool app_running = true;
     bool sdlInitialized = false;
     bool imguiContextCreated = false;
-    bool imguiSdlInitialized = false;
-    bool imguiGlInitialized = false;
+    bool imguiSdlBackendInitialized = false;
+    bool imguiOpenGLBackendInitialized = false;
 
     bool init(int width, int height, const char* title);
     bool isRunning();

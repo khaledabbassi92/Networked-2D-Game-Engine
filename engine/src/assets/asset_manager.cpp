@@ -1,8 +1,8 @@
-#include "core.h"
+#include <engine/core.hpp>
 #include <iostream>
 #include <fstream>
 #include <vector>
-#include "json.hpp"
+#include <json.hpp>
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"

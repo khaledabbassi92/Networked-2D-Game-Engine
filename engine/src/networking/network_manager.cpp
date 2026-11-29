@@ -1,9 +1,8 @@
-#include "core.h"
+#include <engine/core.hpp>
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iostream>
 #include <cstring>
-#include <cmath>
 #include <vector>
 
 #pragma comment(lib, "ws2_32.lib")
@@ -28,6 +27,7 @@ void NetworkManager::shutdown()
 {
     disconnectTCP();
     disconnectUDP();
+    positionSendAccumulator = 0.0f;
 
     if (winsockInitialized)
     {
@@ -40,6 +40,7 @@ void NetworkManager::shutdown()
 bool NetworkManager::connectTCP(const char* ip, unsigned short port)
 {
     if (!init()) return false;
+    disconnectTCP();
 
     tcpSocket = static_cast<uintptr_t>(socket(AF_INET, SOCK_STREAM, IPPROTO_TCP));
     if (tcpSocket == ~0ULL)
@@ -51,7 +52,13 @@ bool NetworkManager::connectTCP(const char* ip, unsigned short port)
     sockaddr_in server{};
     server.sin_family = AF_INET;
     server.sin_port = htons(port);
-    inet_pton(AF_INET, ip, &server.sin_addr);
+    if (inet_pton(AF_INET, ip, &server.sin_addr) != 1)
+    {
+        closesocket(static_cast<SOCKET>(tcpSocket));
+        tcpSocket = ~0ULL;
+        std::cerr << "[TCP] Invalid IPv4 address: " << ip << std::endl;
+        return false;
+    }
 
     if (connect(static_cast<SOCKET>(tcpSocket), (sockaddr*)&server, sizeof(server)) == SOCKET_ERROR)
     {
@@ -61,23 +68,33 @@ bool NetworkManager::connectTCP(const char* ip, unsigned short port)
         return false;
     }
 
+    u_long mode = 1;
+    ioctlsocket(static_cast<SOCKET>(tcpSocket), FIONBIO, &mode);
+
     std::cout << "[TCP] Connected to " << ip << ":" << port << "\n";
     return true;
 }
 
 bool NetworkManager::sendTCP(const char* data, int size)
 {
-    if (tcpSocket == ~0ULL || data == nullptr || size < 0) return false;
+    if (tcpSocket == ~0ULL) return false;
 
-    // TCP is a byte stream: send() may write fewer bytes than requested.
-    // The TCP socket remains blocking so this loop can reliably finish a frame.
+    if (size < 0 || (size > 0 && data == nullptr)) return false;
+    SOCKET socketHandle = static_cast<SOCKET>(tcpSocket);
     int totalSent = 0;
     while (totalSent < size)
     {
-        int sent = send(static_cast<SOCKET>(tcpSocket),
-                        data + totalSent, size - totalSent, 0);
-        if (sent <= 0) return false;
-        totalSent += sent;
+        const int sent = send(socketHandle, data + totalSent, size - totalSent, 0);
+        if (sent > 0) { totalSent += sent; continue; }
+        if (sent == 0) return false;
+        const int error = WSAGetLastError();
+        if (error != WSAEWOULDBLOCK && error != WSAEINTR) return false;
+        fd_set writable;
+        FD_ZERO(&writable);
+        FD_SET(socketHandle, &writable);
+        timeval timeout{2, 0};
+        const int ready = select(0, nullptr, &writable, nullptr, &timeout);
+        if (ready <= 0) return false;
     }
     return true;
 }
@@ -100,6 +117,7 @@ void NetworkManager::disconnectTCP()
 bool NetworkManager::connectUDP(const char* ip, unsigned short port)
 {
     if (!init()) return false;
+    disconnectUDP();
 
     udpSocket = static_cast<uintptr_t>(socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP));
     if (udpSocket == ~0ULL)
@@ -111,7 +129,13 @@ bool NetworkManager::connectUDP(const char* ip, unsigned short port)
     sockaddr_in server{};
     server.sin_family = AF_INET;
     server.sin_port = htons(port);
-    inet_pton(AF_INET, ip, &server.sin_addr);
+    if (inet_pton(AF_INET, ip, &server.sin_addr) != 1)
+    {
+        closesocket(static_cast<SOCKET>(udpSocket));
+        udpSocket = ~0ULL;
+        std::cerr << "[UDP] Invalid IPv4 address: " << ip << std::endl;
+        return false;
+    }
 
     if (connect(static_cast<SOCKET>(udpSocket), (sockaddr*)&server, sizeof(server)) == SOCKET_ERROR)
     {
@@ -180,13 +204,10 @@ bool NetworkManager::sendLoginRequest(const UIManager& ui)
 void NetworkManager::sendPlayerPosition(const MainPlayer& player, float deltaTime)
 {
     if (deltaTime <= 0.0f) return;
-    udpSendAccumulator += deltaTime;
-
-    if (udpSendAccumulator < 1.0f / 60.0f)
-        return;
-
-    // Send at most one snapshot per update; discard excess backlog after a stall.
-    udpSendAccumulator = std::fmod(udpSendAccumulator, 1.0f / 60.0f);
+    positionSendAccumulator += deltaTime;
+    constexpr float sendInterval = 1.0f / 60.0f;
+    if (positionSendAccumulator < sendInterval) return;
+    positionSendAccumulator = 0.0f;
 
     std::vector<char> packet;
     auto write = [&](const void* data, size_t size) {

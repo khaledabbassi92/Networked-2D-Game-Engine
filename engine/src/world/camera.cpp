@@ -1,4 +1,4 @@
-#include "core.h"
+#include <engine/core.hpp>
 #include <cmath>
 
 void Camera::update(float targetX, float targetY, float deltaTime)

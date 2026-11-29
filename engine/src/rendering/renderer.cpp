@@ -1,4 +1,4 @@
-#include "core.h"
+#include <engine/core.hpp>
 #include <iostream>
 #include <cmath>
 #include <SDL3/SDL.h>
@@ -34,8 +34,8 @@ bool Renderer::init(int width, int height, const char* title)
         shutdown();
         return false;
     }
-    window = static_cast<void*>(wnd);
 
+    window = static_cast<void*>(wnd);
     SDL_GLContext ctx = SDL_GL_CreateContext(wnd);
     if (!ctx)
     {
@@ -43,8 +43,9 @@ bool Renderer::init(int width, int height, const char* title)
         shutdown();
         return false;
     }
-    gl_context = static_cast<void*>(ctx);
 
+    window = static_cast<void*>(wnd);
+    gl_context = static_cast<void*>(ctx);
     if (!SDL_GL_MakeCurrent(wnd, ctx))
     {
         std::cerr << "[SDL Error] Failed to activate OpenGL context: " << SDL_GetError() << std::endl;
@@ -62,14 +63,14 @@ bool Renderer::init(int width, int height, const char* title)
         shutdown();
         return false;
     }
-    imguiSdlInitialized = true;
+    imguiSdlBackendInitialized = true;
     if (!ImGui_ImplOpenGL3_Init("#version 120"))
     {
         std::cerr << "[ImGui Error] OpenGL backend initialization failed.\n";
         shutdown();
         return false;
     }
-    imguiGlInitialized = true;
+    imguiOpenGLBackendInitialized = true;
 
     last_counter = SDL_GetPerformanceCounter();
 
@@ -307,22 +308,21 @@ void Renderer::endFrame()
 
 void Renderer::shutdown()
 {
-    if (imguiGlInitialized)
+    if (imguiOpenGLBackendInitialized)
     {
         ImGui_ImplOpenGL3_Shutdown();
-        imguiGlInitialized = false;
+        imguiOpenGLBackendInitialized = false;
     }
-    if (imguiSdlInitialized)
+    if (imguiSdlBackendInitialized)
     {
         ImGui_ImplSDL3_Shutdown();
-        imguiSdlInitialized = false;
+        imguiSdlBackendInitialized = false;
     }
     if (imguiContextCreated)
     {
         ImGui::DestroyContext();
         imguiContextCreated = false;
     }
-
     if (gl_context)
     {
         SDL_GL_DestroyContext(static_cast<SDL_GLContext>(gl_context));

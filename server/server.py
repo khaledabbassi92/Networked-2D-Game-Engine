@@ -1,242 +1,193 @@
-"""Development TCP/UDP server for the Networked 2D Game Engine.
-
-TCP protocol: little-endian uint32 payload length, then UTF-8 JSON object.
-Expected login payload: {"type":"login","username":"...","password":"..."}.
-UDP protocol: little-endian uint32 player_id + float32 x + float32 y (12 bytes).
-
-This is a development server, not production authentication. Passwords are never
-logged; replace the demo login handler with a real identity provider before deployment.
-"""
+"""Small threaded TCP/UDP development server for the 2D engine protocol."""
 from __future__ import annotations
 
 import argparse
-import json
 import logging
-import math
+import signal
 import socket
 import struct
 import threading
-from dataclasses import dataclass
-from typing import Callable
+from typing import Optional
 
-LOGGER = logging.getLogger("game-server")
-DEFAULT_HOST = "127.0.0.1"
-DEFAULT_TCP_PORT = 4444
-DEFAULT_UDP_PORT = 4445
-MAX_PACKET_SIZE = 64 * 1024
-POSITION_PACKET = struct.Struct("<Iff")
+try:
+    from .protocol import MAX_FRAME_SIZE, ProtocolError, decode_login, decode_position
+except ImportError:  # Supports `python server/server.py` from the repository root.
+    from protocol import MAX_FRAME_SIZE, ProtocolError, decode_login, decode_position
+
+LOG = logging.getLogger("game-server")
 FRAME_LENGTH = struct.Struct("<I")
 
 
-class ProtocolError(ValueError):
-    """Raised when a client sends malformed or unsupported data."""
-
-
-def receive_exact(sock: socket.socket, size: int) -> bytes | None:
-    """Read exactly size bytes; return None only on orderly EOF before any data."""
-    if size < 0:
-        raise ValueError("size must not be negative")
+def receive_exact(connection: socket.socket, size: int) -> Optional[bytes]:
+    """Read exactly size bytes; return None for a clean/partial disconnect."""
     chunks = bytearray()
     while len(chunks) < size:
-        chunk = sock.recv(size - len(chunks))
+        try:
+            chunk = connection.recv(size - len(chunks))
+        except socket.timeout:
+            continue
         if not chunk:
-            if not chunks:
-                return None
-            raise ProtocolError("connection closed in the middle of a packet")
+            return None
         chunks.extend(chunk)
     return bytes(chunks)
 
 
-def encode_frame(payload: bytes) -> bytes:
-    if len(payload) > MAX_PACKET_SIZE:
-        raise ProtocolError("packet exceeds configured maximum")
-    return FRAME_LENGTH.pack(len(payload)) + payload
-
-
-def receive_frame(sock: socket.socket) -> bytes | None:
-    header = receive_exact(sock, FRAME_LENGTH.size)
-    if header is None:
-        return None
-    (size,) = FRAME_LENGTH.unpack(header)
-    if size == 0 or size > MAX_PACKET_SIZE:
-        raise ProtocolError(f"invalid packet size: {size}")
-    payload = receive_exact(sock, size)
-    if payload is None:
-        raise ProtocolError("missing packet payload")
-    return payload
-
-
-def decode_login(payload: bytes) -> tuple[str, str]:
-    # Current C++ client sends two little-endian length-prefixed UTF-8 strings.
-    # JSON is also accepted for future clients and easier external testing.
-    try:
-        message = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        message = None
-    if isinstance(message, dict) and message.get("type") == "login":
-        username, password = message.get("username"), message.get("password")
-    else:
-        if len(payload) < 8:
-            raise ProtocolError("login payload is too short")
-        name_size = struct.unpack_from("<I", payload, 0)[0]
-        name_end = 4 + name_size
-        if name_size == 0 or name_end + 4 > len(payload):
-            raise ProtocolError("invalid username length")
-        password_size = struct.unpack_from("<I", payload, name_end)[0]
-        password_start = name_end + 4
-        if password_size == 0 or password_start + password_size != len(payload):
-            raise ProtocolError("invalid password length")
-        try:
-            username = payload[4:name_end].decode("utf-8")
-            password = payload[password_start:].decode("utf-8")
-        except UnicodeDecodeError as exc:
-            raise ProtocolError("credentials must be UTF-8") from exc
-    if not isinstance(username, str) or not 1 <= len(username) <= 31:
-        raise ProtocolError("username must contain 1-31 characters")
-    if not isinstance(password, str) or not 1 <= len(password) <= 128:
-        raise ProtocolError("password must contain 1-128 characters")
-    return username, password
-
-
-def decode_position(packet: bytes) -> tuple[int, float, float]:
-    if len(packet) != POSITION_PACKET.size:
-        raise ProtocolError(f"position packet must be {POSITION_PACKET.size} bytes")
-    player_id, x, y = POSITION_PACKET.unpack(packet)
-    if not math.isfinite(x) or not math.isfinite(y):
-        raise ProtocolError("position coordinates must be finite")
-    return player_id, x, y
-
-
-@dataclass
-class ServerConfig:
-    host: str = DEFAULT_HOST
-    tcp_port: int = DEFAULT_TCP_PORT
-    udp_port: int = DEFAULT_UDP_PORT
-
-
 class GameServer:
-    def __init__(self, config: ServerConfig | None = None,
-                 authenticate: Callable[[str, str], bool] | None = None):
-        self.config = config or ServerConfig()
-        self.authenticate = authenticate or (lambda username, password: bool(username and password))
-        self._stop = threading.Event()
+    def __init__(self, host: str = "127.0.0.1", tcp_port: int = 4444, udp_port: int = 4445):
+        self.host = host
+        self.tcp_port = tcp_port
+        self.udp_port = udp_port
+        self.stop_event = threading.Event()
+        self._tcp_socket: Optional[socket.socket] = None
+        self._udp_socket: Optional[socket.socket] = None
         self._threads: list[threading.Thread] = []
-        self._sockets: list[socket.socket] = []
-        self._clients: set[socket.socket] = set()
         self._clients_lock = threading.Lock()
+        self._clients: set[threading.Thread] = set()
+        self._client_sockets: set[socket.socket] = set()
+        self._positions_lock = threading.Lock()
+        self.positions: dict[int, tuple[float, float]] = {}
 
     def start(self) -> None:
-        tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-        for sock in (tcp, udp):
-            sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        tcp.bind((self.config.host, self.config.tcp_port))
-        udp.bind((self.config.host, self.config.udp_port))
-        tcp.listen()
-        tcp.settimeout(0.5)
-        udp.settimeout(0.5)
-        self._sockets = [tcp, udp]
+        self._tcp_socket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self._tcp_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._tcp_socket.bind((self.host, self.tcp_port))
+        self._tcp_socket.listen()
+        self._tcp_socket.settimeout(0.5)
+
+        self._udp_socket = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self._udp_socket.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self._udp_socket.bind((self.host, self.udp_port))
+        self._udp_socket.settimeout(0.5)
+
         self._threads = [
-            threading.Thread(target=self._accept_loop, args=(tcp,), name="tcp-accept", daemon=True),
-            threading.Thread(target=self._udp_loop, args=(udp,), name="udp-receiver", daemon=True),
+            threading.Thread(target=self._accept_clients, name="tcp-accept", daemon=True),
+            threading.Thread(target=self._receive_positions, name="udp-receiver", daemon=True),
         ]
         for thread in self._threads:
             thread.start()
-        LOGGER.info("TCP listening on %s:%d", *tcp.getsockname())
-        LOGGER.info("UDP listening on %s:%d", *udp.getsockname())
+        LOG.info("TCP listening on %s:%d; UDP listening on %s:%d", self.host, self.tcp_port, self.host, self.udp_port)
 
-    def _accept_loop(self, listener: socket.socket) -> None:
-        while not self._stop.is_set():
+    def _accept_clients(self) -> None:
+        assert self._tcp_socket is not None
+        while not self.stop_event.is_set():
             try:
-                conn, address = listener.accept()
+                connection, address = self._tcp_socket.accept()
             except socket.timeout:
                 continue
             except OSError:
+                if not self.stop_event.is_set():
+                    LOG.exception("TCP accept failed")
                 break
+            connection.settimeout(1.0)
+            worker = threading.Thread(target=self._handle_client, args=(connection, address), daemon=True)
             with self._clients_lock:
-                self._clients.add(conn)
-            threading.Thread(target=self._client_loop, args=(conn, address),
-                             name=f"client-{address[0]}:{address[1]}", daemon=True).start()
+                self._clients.add(worker)
+                self._client_sockets.add(connection)
+            worker.start()
 
-    def _client_loop(self, conn: socket.socket, address) -> None:
+    def _handle_client(self, connection: socket.socket, address: tuple) -> None:
+        current = threading.current_thread()
+        LOG.info("TCP client connected: %s:%s", *address[:2])
         try:
-            conn.settimeout(10.0)
-            while not self._stop.is_set():
-                payload = receive_frame(conn)
+            while not self.stop_event.is_set():
+                raw_length = receive_exact(connection, FRAME_LENGTH.size)
+                if raw_length is None:
+                    break
+                (frame_size,) = FRAME_LENGTH.unpack(raw_length)
+                if frame_size == 0 or frame_size > MAX_FRAME_SIZE:
+                    LOG.warning("Rejected invalid frame size %d from %s", frame_size, address)
+                    break
+                payload = receive_exact(connection, frame_size)
                 if payload is None:
                     break
-                username, password = decode_login(payload)
-                accepted = bool(self.authenticate(username, password))
-                response = json.dumps(
-                    {"type": "login_result", "accepted": accepted},
-                    separators=(",", ":")
-                ).encode("utf-8")
-                conn.sendall(encode_frame(response))
-                LOGGER.info("Login %s for %s", "accepted" if accepted else "rejected", address)
-        except (OSError, ProtocolError) as exc:
-            LOGGER.warning("Client %s disconnected: %s", address, exc)
+                try:
+                    username, _password = decode_login(payload)
+                except ProtocolError as exc:
+                    LOG.warning("Rejected malformed login from %s: %s", address, exc)
+                    break
+                # Never log or persist credentials. Authentication is intentionally not implemented.
+                LOG.info("Login packet received for user '%s' from %s:%s (authentication not configured)", username, *address[:2])
+        except (ConnectionError, OSError):
+            LOG.debug("TCP client connection ended: %s", address)
         finally:
+            connection.close()
             with self._clients_lock:
-                self._clients.discard(conn)
-            conn.close()
+                self._clients.discard(current)
+                self._client_sockets.discard(connection)
+            LOG.info("TCP client disconnected: %s", address)
 
-    def _udp_loop(self, sock: socket.socket) -> None:
-        while not self._stop.is_set():
+    def _receive_positions(self) -> None:
+        assert self._udp_socket is not None
+        while not self.stop_event.is_set():
             try:
-                packet, address = sock.recvfrom(2048)
+                packet, address = self._udp_socket.recvfrom(2048)
             except socket.timeout:
                 continue
             except OSError:
+                if not self.stop_event.is_set():
+                    LOG.exception("UDP receive failed")
                 break
             try:
                 player_id, x, y = decode_position(packet)
             except ProtocolError as exc:
-                LOGGER.warning("Dropped malformed UDP packet from %s: %s", address, exc)
+                LOG.debug("Dropped invalid UDP packet from %s: %s", address, exc)
                 continue
-            LOGGER.debug("Player %d at (%.2f, %.2f) from %s", player_id, x, y, address)
+            with self._positions_lock:
+                self.positions[player_id] = (x, y)
+            LOG.debug("Position update player=%d x=%.2f y=%.2f", player_id, x, y)
 
-    def serve_forever(self) -> None:
-        self.start()
-        try:
-            while not self._stop.wait(0.25):
-                pass
-        except KeyboardInterrupt:
-            LOGGER.info("Shutdown requested")
-        finally:
-            self.stop()
-
-    def stop(self) -> None:
-        self._stop.set()
-        for sock in self._sockets:
-            try:
-                sock.close()
-            except OSError:
-                pass
-        with self._clients_lock:
-            clients = list(self._clients)
-        for conn in clients:
-            try:
-                conn.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-            conn.close()
+    def close(self) -> None:
+        self.stop_event.set()
+        for sock in (self._tcp_socket, self._udp_socket):
+            if sock is not None:
+                try:
+                    sock.close()
+                except OSError:
+                    pass
         for thread in self._threads:
-            thread.join(timeout=1.5)
+            thread.join(timeout=2.0)
+        with self._clients_lock:
+            workers = list(self._clients)
+            client_sockets = list(self._client_sockets)
+        for connection in client_sockets:
+            try:
+                connection.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                connection.close()
+            except OSError:
+                pass
+        for worker in workers:
+            worker.join(timeout=1.0)
+        LOG.info("Server stopped")
 
 
-def main() -> None:
+def main() -> int:
     parser = argparse.ArgumentParser(description="Networked 2D game development server")
-    parser.add_argument("--host", default=DEFAULT_HOST)
-    parser.add_argument("--tcp-port", type=int, default=DEFAULT_TCP_PORT)
-    parser.add_argument("--udp-port", type=int, default=DEFAULT_UDP_PORT)
+    parser.add_argument("--host", default="127.0.0.1", help="bind address (use 0.0.0.0 to expose on LAN)")
+    parser.add_argument("--tcp-port", type=int, default=4444)
+    parser.add_argument("--udp-port", type=int, default=4445)
     parser.add_argument("--verbose", action="store_true")
     args = parser.parse_args()
-    logging.basicConfig(
-        level=logging.DEBUG if args.verbose else logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s"
-    )
-    GameServer(ServerConfig(args.host, args.tcp_port, args.udp_port)).serve_forever()
+    logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
+                        format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    server = GameServer(args.host, args.tcp_port, args.udp_port)
+    try:
+        server.start()
+        stop = threading.Event()
+        signal.signal(signal.SIGINT, lambda *_: stop.set())
+        if hasattr(signal, "SIGTERM"):
+            signal.signal(signal.SIGTERM, lambda *_: stop.set())
+        while not stop.wait(0.5):
+            pass
+    except OSError as exc:
+        LOG.error("Could not start server: %s", exc)
+        return 1
+    finally:
+        server.close()
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

@@ -1,4 +1,4 @@
-#include "core.h"
+#include <engine/core.hpp>
 
 void Animation::setAnimation(int start, int end, int cols, int rows, float duration, bool loop) {
     startFrame = start;

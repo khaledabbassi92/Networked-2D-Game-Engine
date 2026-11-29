@@ -1,4 +1,4 @@
-#include "core.h"
+#include <engine/core.hpp>
 #include <iostream>
 #include <SDL3/SDL.h>
 
@@ -14,13 +14,13 @@ int main(int argc, char* argv[])
     }
 
     // 1. Load static world assets & textures
-    if (game.assets.loadWorldStaticAssets("worldstaticassets.json", game.worldStaticAssets))
+    if (game.assets.loadWorldStaticAssets("config/worldstaticassets.json", game.worldStaticAssets))
     {
         game.assets.loadWorldTextures(game.worldStaticAssets);
     }
 
     // 2. Load animations configuration
-    if (game.assets.loadAnimations("animations.json"))
+    if (game.assets.loadAnimations("config/animations.json"))
     {
         // Bind player walk animation
         game.mainPlayer.animator.play(game.assets.getAnimation("walk"));
@@ -46,7 +46,16 @@ int main(int argc, char* argv[])
             {
                 if (game.ui.isConnectPressed())
                 {
-                    game.world.spawnWorld(game.state);
+                    const bool connected = game.net.connectTCP() && game.net.connectUDP();
+                    if (connected && game.net.sendLoginRequest(game.ui))
+                    {
+                        game.world.spawnWorld(game.state);
+                    }
+                    else
+                    {
+                        std::cerr << "[Network] Could not connect or send login request. Start the server and try again.\n";
+                        game.net.shutdown();
+                    }
                 }
                 break;
             }
@@ -56,6 +65,7 @@ int main(int argc, char* argv[])
                 if (keyState && keyState[SDL_SCANCODE_ESCAPE])
                 {
                     game.world.despawnWorld(game.state);
+                    game.net.shutdown();
                 }
                 else
                 {

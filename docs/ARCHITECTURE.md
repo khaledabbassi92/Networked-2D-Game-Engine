@@ -1,23 +1,25 @@
-# Architecture notes
+# Architecture overview
 
-## Current runtime
+## Runtime layers
 
-- `game/main.cpp` owns the application loop and top-level game state transitions.
-- `Renderer` owns SDL3, OpenGL and Dear ImGui lifecycle and drawing.
-- `AssetManager` loads JSON configuration and GPU textures.
-- `MainPlayer`, `Animator` and `Camera` implement local player movement, sprite animation and camera following.
-- `NetworkManager` contains the Windows TCP/UDP client transport.
-- `server/server.py` is a Python development listener and packet validator.
-- `engine/include/engine/spatial` contains the reusable spatial partitioning prototype.
+- **Game application (`game/src`)** owns the application loop and selects game states.
+- **Engine public interfaces (`engine/include/engine`)** define shared game types and subsystem APIs.
+- **Engine implementation (`engine/src`)** contains animation, assets, core update, networking, rendering/UI and world/player behavior.
+- **Development server (`server`)** is a separate Python process. It is not currently an authoritative simulation server.
+- **Spatial grid (`engine/spatial/spatial_grid.hpp`)** is a reusable header-only broad-phase partitioning primitive. The current game world does not yet use it for collision or rendering culling.
 
-## Boundaries and next engineering steps
+## Ownership and lifecycle
 
-1. Extract renderer, platform, assets, gameplay and networking into independent libraries.
-2. Replace raw `void*` SDL/OpenGL handles with RAII wrappers and deterministic teardown.
-3. Introduce a typed packet codec shared by client and server test fixtures.
-4. Move socket ownership to RAII and add reconnect, deadlines and explicit connection states.
-5. Add an authoritative server simulation before calling this a multiplayer game engine.
-6. Replace immediate-mode OpenGL with a batched renderer.
-7. Add deterministic unit tests for animation, camera transforms, asset parsing and movement.
+The application creates the renderer and game context. GPU textures must be released while the OpenGL context is still alive; therefore the application unloads assets before shutting down the renderer. Renderer initialization tracks SDL, OpenGL and ImGui resources so partial initialization can be unwound safely.
 
-The present structure is a transitional improvement, not a claim that every subsystem has already been fully modularized.
+## Build boundaries
+
+The current client networking implementation uses WinSock and the bundled SDL3 import library is a MinGW import library. Consequently, the desktop client target is currently enabled only on Windows. The spatial-grid tests and Python server tests are platform-independent.
+
+## Next architectural steps
+
+1. Extract networking into a platform-independent transport interface and implement Windows/POSIX backends.
+2. Introduce a versioned protocol with explicit message types and server responses.
+3. Move player/world state into a simulation layer independent of rendering.
+4. Add integration tests that launch a server and connect multiple clients.
+5. Add deterministic physics/collision tests before integrating spatial partitioning into gameplay.
